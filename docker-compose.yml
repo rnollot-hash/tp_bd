@@ -1,0 +1,86 @@
+# docker-compose.yml
+# PostgreSQL 15 + pgAdmin 4 — MobiGreen Urban
+# Usage : docker compose up -d
+services:
+  postgres:
+    build: .
+    container_name: mobigreen_debian_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: mobigreen_urban
+      POSTGRES_USER: mobigreen
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    ports:
+      - "127.0.0.1:5432:5432" # port local:port conteneur
+    volumes:
+      - pg_data:/var/lib/postgresql/data # persistance des données
+      - /backup:/backup
+      - ./db/init:/docker-entrypoint-initdb.d
+    command: >
+      postgres
+      -c log_connections=on
+      -c log_disconnections=on
+      -c shared_preload_libraries=pgaudit
+      -c pgaudit.log=read,write,ddl,role
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mobigreen -d mobigreen_urban"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backup:
+    build: ./service_backup
+    container_name: mobigreen_backup
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      BORG_PASSPHRASE: ${BORG_PASSPHRASE}
+      POSTGRES_HOST: postgres
+      POSTGRES_DB: mobigreen_urban
+      POSTGRES_USER: mobigreen
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - ./backup:/backup
+      - ./restore:/restore
+
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: mobigreen_pgadmin
+    restart: unless-stopped
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@mobigreen.com
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD}
+    ports:
+      - "127.0.0.1:5050:80" # pgAdmin accessible sur http://localhost:5050
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+
+  security_audit:
+    build: ./security_audit
+    container_name: mobigreen_security_audit
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DB_HOST: ${DB_HOST}
+      DB_PORT: ${DB_PORT}
+      DB_NAME: ${DB_NAME}
+      DB_USER: ${DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD}
+
+      AUDIT_COMPOSE_FILE: /workspace/docker-compose.yml
+
+      MAX_CRITICAL: "1"
+      MAX_WARNING: "4"
+
+      TARGET_APP_URL: ""
+    volumes:
+      - ./:/workspace:ro
+    restart: "no"
+volumes:
+  pg_data:
+  pgadmin_data:
